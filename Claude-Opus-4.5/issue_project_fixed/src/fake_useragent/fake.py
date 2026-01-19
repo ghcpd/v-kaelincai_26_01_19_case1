@@ -1,4 +1,16 @@
-"""Fake User Agent retriever."""
+"""Fake User Agent retriever.
+
+This module provides the FakeUserAgent class for generating random user agent strings.
+
+Issue #339 Fix:
+    The __getattr__ method has been updated to properly handle Python special/magic 
+    attributes (like __iter__, __len__, __str__, etc.) that debuggers and IDEs access 
+    during introspection. Previously, these would trigger error logs like:
+    "Error occurred during getting browser: iter, but was suppressed with fallback."
+    
+    The fix adds a check for attributes starting with '_' and raises AttributeError
+    immediately for such attributes, preventing spurious error messages during debugging.
+"""
 
 import random
 
@@ -8,7 +20,36 @@ from fake_useragent.log import logger
 from fake_useragent.utils import load, str_types
 
 
+# Set of known valid browser names that the library supports
+# This is used to provide better error messages and avoid fallback for clearly invalid names
+VALID_BROWSERS = frozenset({
+    "chrome", "firefox", "safari", "edge", "opera", "internetexplorer",
+    "random", "google", "googlechrome", "ff", "ie", "msie"
+})
+
+
 class FakeUserAgent:
+    """Generate fake user agent strings for various browsers.
+    
+    This class provides a convenient way to generate random user agent strings
+    that can be used for web scraping, testing, or other purposes.
+    
+    Attributes:
+        browsers: List of browsers to include when generating user agents.
+        os: List of operating systems to include.
+        min_version: Minimum browser version to include.
+        min_percentage: Minimum usage percentage to include.
+        platforms: List of platforms (pc, mobile, tablet) to include.
+        fallback: Fallback user agent string when generation fails.
+        safe_attrs: Set of attribute names that should bypass __getattr__.
+    
+    Example:
+        >>> ua = UserAgent()
+        >>> print(ua.chrome)  # Get a Chrome user agent
+        >>> print(ua.random)  # Get a random user agent
+        >>> print(ua['firefox'])  # Alternative syntax
+    """
+    
     def __init__(  # noqa: PLR0913
         self,
         browsers=["chrome", "edge", "firefox", "safari"],
@@ -99,6 +140,39 @@ class FakeUserAgent:
 
         return filtered_useragents
 
+    def _is_internal_attribute(self, attr: str) -> bool:
+        """Check if an attribute name is an internal/special Python attribute.
+        
+        This method identifies attribute names that are NOT browser names but are
+        instead Python special attributes, magic methods, or internal attributes
+        that debuggers/IDEs access during introspection.
+        
+        Issue #339 Fix: When debugging code in VS Code or other IDEs, the debugger
+        attempts to access various special attributes for introspection purposes
+        (e.g., __iter__, __len__, __class__, _repr_html_, etc.). Previously, these
+        would be passed to the browser lookup logic, fail, and trigger error logs.
+        
+        Args:
+            attr: The attribute name to check.
+            
+        Returns:
+            True if the attribute is an internal/special attribute that should
+            raise AttributeError immediately, False if it might be a browser name.
+        """
+        # FIX for Issue #339:
+        # Attributes starting with underscore are Python internal/special attributes.
+        # These include:
+        # - Magic/dunder methods: __iter__, __len__, __str__, __repr__, __class__, etc.
+        # - Single underscore attributes: _ipython_display_, _repr_html_, etc. (Jupyter)
+        # - Private attributes accessed by debuggers
+        #
+        # Valid browser names never start with underscore, so we can safely
+        # reject these without attempting browser lookup (which would fail and log errors).
+        if attr.startswith('_'):
+            return True
+        
+        return False
+
     # This method will return an object
     # Usage: ua.getBrowser('firefox')
     def getBrowser(self, request):
@@ -152,8 +226,40 @@ class FakeUserAgent:
     # This method will returns a string
     # Usage: ua.random
     def __getattr__(self, attr):
+        """Get a user agent string for the specified browser.
+        
+        This method is called when accessing attributes that don't exist on the
+        object (e.g., ua.chrome, ua.firefox). It treats the attribute name as a
+        browser name and returns a random user agent for that browser.
+        
+        Issue #339 Fix: This method now properly handles special/magic attributes
+        that debuggers access during introspection. Previously, accessing attributes
+        like __iter__ would trigger error logs even though the code still worked.
+        
+        Args:
+            attr: The attribute name, typically a browser name like 'chrome' or 'firefox'.
+            
+        Returns:
+            A user agent string for the requested browser.
+            
+        Raises:
+            AttributeError: If the attribute is an internal/special Python attribute
+                (starts with '_'). This is the expected behavior for such attributes.
+            FakeUserAgentError: If the browser is not found and no fallback is set.
+        """
+        # Check for safe_attrs first (legacy behavior)
         if attr in self.safe_attrs:
             return super(UserAgent, self).__getattribute__(attr)
+        
+        # FIX for Issue #339:
+        # Check if this is an internal/special attribute that debuggers access.
+        # If so, raise AttributeError immediately without attempting browser lookup.
+        # This prevents error logs like "Error occurred during getting browser: iter"
+        # when stepping through code in debuggers.
+        if self._is_internal_attribute(attr):
+            raise AttributeError(
+                f"'{type(self).__name__}' object has no attribute '{attr}'"
+            )
 
         try:
             # Handle input value

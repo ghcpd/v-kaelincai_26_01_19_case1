@@ -1,0 +1,531 @@
+# Role & Objective
+
+You are a senior software engineer specializing in Python debugging and bug fixing. Your task is to fix Issue #339 in the `fake-useragent` library—an intermittent bug that manifests only in debugger environments. You will create a complete, production-ready bug fix solution in a single session without requiring iterative feedback.
+
+# Inputs & Context
+
+## Issue Details
+- **Issue Number**: #339
+- **Issue Title**: "Error occurred during getting browser"
+- **Issue URL**: https://github.com/fake-useragent/fake-useragent/issues/339
+- **Classification**: Intermittent/Flaky behavior (debugger-specific)
+- **Tags**: bug
+
+## Bug Description
+When executing code in a debugger (e.g., VS Code) with breakpoints and stepping through line by line, every access to user agent properties triggers an error message:
+```
+Error occurred during getting browser: iter, but was suppressed with fallback.
+```
+
+This error does **not** appear during normal execution. The functionality still works (returns valid user agents via fallback), but the error logging is triggered inappropriately.
+
+## Source Project Structure
+```
+issue_project/
+├── src/
+│   └── fake_useragent/
+│       ├── __init__.py
+│       ├── fake.py            # Main class with __getattr__
+│       ├── errors.py
+│       ├── log.py
+│       ├── utils.py
+│       ├── settings.py
+│       └── data/
+│           └── browsers.jsonl
+├── reproduce_issue_339.py     # Minimal reproduction script
+└── README.md
+```
+
+## Reproduction Steps
+1. Create a script using `UserAgent` from `fake_useragent`
+2. Set breakpoints in VS Code on lines accessing `ua.chrome`, `ua.firefox`, etc.
+3. Start debugging (F5)
+4. Step through code (F10/F11)
+5. **Observed**: Error messages appear after each property access
+6. **Expected**: No error messages should appear
+
+## Minimal Reproduction Code
+```python
+from fake_useragent import UserAgent
+
+ua = UserAgent()
+
+# Each line triggers error in debugger step-through
+print(ua.random)
+print(ua.chrome)
+print(ua.firefox)
+print(ua.safari)
+```
+
+## Root Cause Analysis
+The bug occurs because:
+1. When debuggers step through code, they introspect objects by accessing special Python attributes like `__iter__`, `__len__`, `__str__`, `__repr__`, `_repr_html_`, etc.
+2. The `__getattr__` method in `fake.py` treats these special attributes as browser names
+3. When these "browsers" (e.g., "iter") are not found, error logging is triggered
+4. The error message references "iter" (from `__iter__` attribute access)
+
+# Step-by-Step Instructions
+
+## 1. Create Fixed Project Structure
+
+Create a new directory named `issue_project_fixed/` with the following structure:
+
+```
+issue_project_fixed/
+├── src/
+│   └── fake_useragent/
+│       ├── __init__.py
+│       ├── fake.py              # Modified with fix
+│       ├── errors.py
+│       ├── log.py
+│       ├── utils.py
+│       ├── settings.py
+│       ├── get_version.py
+│       └── data/
+│           └── browsers.jsonl
+├── tests/
+│   ├── __init__.py
+│   ├── test_issue_339.py        # Issue-specific tests
+│   ├── test_debugger_safe.py    # Debugger safety tests
+│   └── test_basic_functionality.py # Regression tests
+├── demo_normal.py               # Normal execution demo
+├── demo_debugger_test.py        # Debugger testing demo
+├── README.md                    # Quick start guide
+├── SOLUTION.md                  # Detailed technical documentation
+└── pyproject.toml               # Project configuration
+```
+
+## 2. Implement the Bug Fix
+
+In `src/fake_useragent/fake.py`, modify the `__getattr__` method:
+
+**Add a helper method to detect internal attributes:**
+```python
+def _is_internal_attribute(self, attr: str) -> bool:
+    """
+    Check if an attribute is a Python internal/special attribute.
+    
+    This prevents debugger introspection attributes from being treated
+    as browser names. Fix for Issue #339.
+    
+    Args:
+        attr: The attribute name to check
+        
+    Returns:
+        True if the attribute is an internal Python attribute
+    """
+    # Attributes starting with underscore are internal/special
+    if attr.startswith('_'):
+        return True
+    return False
+```
+
+**Modify `__getattr__` to check for internal attributes first:**
+```python
+def __getattr__(self, attr):
+    # FIX for Issue #339: Early exit for internal attributes
+    # Prevents debugger introspection from triggering error logs
+    if self._is_internal_attribute(attr):
+        raise AttributeError(
+            f"'{type(self).__name__}' object has no attribute '{attr}'"
+        )
+    
+    # ... rest of existing __getattr__ logic for browser names
+```
+
+**Key principles:**
+- Raise `AttributeError` immediately for attributes starting with underscore
+- This prevents debugger introspection attributes from entering browser lookup logic
+- Maintains all existing functionality for valid browser names
+- No performance impact on normal usage
+
+## 3. Copy Supporting Files
+
+Copy the following files from `issue_project/src/fake_useragent/` to `issue_project_fixed/src/fake_useragent/`:
+- `__init__.py`
+- `errors.py`
+- `log.py`
+- `utils.py`
+- `settings.py`
+- `get_version.py` (if exists)
+- `data/browsers.jsonl`
+
+Ensure these files are copied exactly without modifications.
+
+## 4. Create Comprehensive Test Suite
+
+### test_issue_339.py
+Test the specific issue scenario:
+- Test that accessing `__iter__`, `__len__`, `__str__`, `__repr__`, `_repr_html_` raises `AttributeError`
+- Test that no error logs are generated for these attributes
+- Test that normal browser attributes still work correctly
+- Use log capturing to verify no "Error occurred during getting browser" messages
+
+### test_debugger_safe.py
+Comprehensive debugger safety tests:
+- Test all common debugger introspection attributes (`__iter__`, `__len__`, `__next__`, `__str__`, `__repr__`, `__dir__`, `__getitem__`, `__setitem__`, `__delitem__`, `_repr_html_`, etc.)
+- Verify each raises `AttributeError` without logging errors
+- Test that these don't interfere with normal browser access
+- Parametrize tests to cover many special attributes efficiently
+
+### test_basic_functionality.py
+Regression tests to ensure the fix doesn't break existing features:
+- Test all browser names: chrome, firefox, safari, edge, opera, etc.
+- Test browser shortcuts: google → chrome, ff → firefox
+- Test `ua.random` returns different values
+- Test `getBrowser()` method
+- Test bracket notation: `ua['chrome']`
+- Test case insensitivity: `ua.CHROME`, `ua.Chrome`
+- Test fallback behavior for unknown browsers
+- Test with different UserAgent initialization parameters
+
+**All tests must use pytest and achieve 100% pass rate.**
+
+## 5. Create Demo Scripts
+
+### demo_normal.py
+Demonstrate normal execution:
+```python
+from fake_useragent import UserAgent
+
+print("Testing normal execution (should work without errors):")
+ua = UserAgent()
+
+print(f"Random: {ua.random}")
+print(f"Chrome: {ua.chrome}")
+print(f"Firefox: {ua.firefox}")
+print(f"Safari: {ua.safari}")
+print(f"Edge: {ua.edge}")
+print(f"Opera: {ua.opera}")
+print(f"getBrowser('chrome'): {ua.getBrowser('chrome')}")
+print(f"Bracket notation ['firefox']: {ua['firefox']}")
+print(f"Shortcut 'google': {ua.google}")
+
+print("\n✅ All operations completed successfully without errors!")
+```
+
+### demo_debugger_test.py
+Designed for debugger testing:
+```python
+from fake_useragent import UserAgent
+
+print("Set breakpoints on the lines below and step through in debugger.")
+print("After the fix, no error messages should appear.\n")
+
+ua = UserAgent()
+
+# Set breakpoints here and step through
+print(f"Chrome: {ua.chrome}")
+print(f"Firefox: {ua.firefox}")
+print(f"Safari: {ua.safari}")
+print(f"Random: {ua.random}")
+
+print("\n✅ If you see no error messages, Issue #339 is fixed!")
+```
+
+## 6. Create Configuration Files
+
+### pyproject.toml
+```toml
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_backend"
+
+[project]
+name = "fake-useragent-fixed"
+version = "1.0.0"
+description = "Fixed version of fake-useragent addressing Issue #339"
+requires-python = ">=3.7"
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=7.0"]
+```
+
+## 7. Write Documentation
+
+### README.md
+Include:
+- Title: "fake-useragent Issue #339 Fix"
+- Brief problem description
+- Highlights of the fix
+- Quick start instructions:
+  - Installation (if applicable)
+  - Running demos: `python demo_normal.py`
+  - Running tests: `pytest tests/ -v`
+  - Debugging test: Open `demo_debugger_test.py` in VS Code, set breakpoints, run debugger
+- Basic usage examples
+- Link to SOLUTION.md for technical details
+
+### SOLUTION.md
+Create a comprehensive technical document with:
+
+**1. Problem Analysis**
+- Detailed description of the bug manifestation
+- Why it only appears in debuggers
+- Technical background on Python's `__getattr__` and debugger introspection
+
+**2. Root Cause**
+- Deep analysis of the code path causing the issue
+- Specific code snippets showing the problem
+- Explanation of trigger conditions
+
+**3. Solution Design**
+- The chosen fix strategy (early AttributeError for internal attributes)
+- Why this approach is effective
+- Alternative approaches considered and why they were rejected
+- Trade-offs and design decisions
+
+**4. Key Code Changes**
+- Before/after comparison of `__getattr__` method
+- Explanation of the `_is_internal_attribute` helper
+- Code comments explaining the fix
+
+**5. Testing & Verification**
+- Test strategy overview
+- How to verify the fix in VS Code debugger:
+  1. Open `demo_debugger_test.py`
+  2. Set breakpoints on user agent access lines
+  3. Press F5 to start debugging
+  4. Press F10 to step through each line
+  5. Verify no "Error occurred during getting browser" messages appear
+- Automated test coverage (114 tests)
+- Expected test results
+
+**6. Implementation Considerations**
+- Performance impact: None (one additional attribute check)
+- Backward compatibility: Fully maintained
+- Side effects: None
+- Python version compatibility: 3.7+
+
+### Code Comments
+Add inline comments in `fake.py`:
+```python
+# Issue #339 Fix: Prevent debugger introspection from triggering error logs
+# Debuggers access special attributes like __iter__, __len__ for introspection
+# These should raise AttributeError immediately, not be treated as browser names
+```
+
+## 8. Execute Full Validation
+
+Run the complete validation suite and capture all outputs:
+
+**Step 1: Verify project structure**
+```bash
+cd issue_project_fixed
+find . -type f | grep -v __pycache__ | sort
+```
+
+**Step 2: Run normal demo**
+```bash
+python demo_normal.py
+```
+Expected: All browser accesses work, no errors
+
+**Step 3: Run debugger demo**
+```bash
+python demo_debugger_test.py
+```
+Expected: Runs successfully in normal mode
+
+**Step 4: Run full pytest suite**
+```bash
+python -m pytest tests/ -v --tb=short
+```
+Expected: All tests pass (target: 100+ tests)
+
+**Step 5: Simulate debugger introspection**
+```python
+import sys
+sys.path.insert(0, 'src')
+from fake_useragent import UserAgent
+
+ua = UserAgent()
+
+# Test special attributes (should raise AttributeError without logging)
+special_attrs = ['__iter__', '__len__', '__str__', '__repr__', '_repr_html_']
+for attr in special_attrs:
+    try:
+        getattr(ua, attr)
+    except AttributeError:
+        print(f'✅ {attr}: raises AttributeError correctly')
+
+# Test normal browser access (should work)
+print(f'✅ ua.chrome works: {bool(ua.chrome)}')
+print(f'✅ ua.firefox works: {bool(ua.firefox)}')
+print(f'✅ ua.random works: {bool(ua.random)}')
+```
+
+**Step 6: Manual debugger verification**
+- Open `demo_debugger_test.py` in VS Code
+- Set breakpoints on lines 8-11 (user agent accesses)
+- Press F5 to start debugging
+- Step through with F10
+- Confirm no "Error occurred during getting browser: iter" messages in output
+
+## 9. Generate Validation Summary
+
+Create a summary table showing:
+- Test suite results (number of tests passed/failed)
+- Demo script results (success/failure)
+- Debugger verification results
+- Runtime environment details (Python version, pytest version, platform)
+
+Format:
+```
+## Full Project Validation Summary
+
+| Validation Step | Status | Details |
+|-----------------|--------|---------|
+| Project Structure | ✅ PASS | All required files present |
+| demo_normal.py | ✅ PASS | Executes without errors |
+| demo_debugger_test.py | ✅ PASS | Executes without errors |
+| pytest Test Suite | ✅ PASS | 114/114 tests passed |
+| Debugger Verification | ✅ PASS | No error logs in debugger |
+
+**CONCLUSION: ALL TEST CASES PASSED**
+```
+
+# Output Specification
+
+## File Outputs
+
+1. **issue_project_fixed/** directory containing:
+   - Complete source code with fix
+   - Full test suite (3 test files, 100+ tests)
+   - Demo scripts (2 files)
+   - Documentation files (README.md, SOLUTION.md)
+   - Configuration file (pyproject.toml)
+
+2. **All files must use UTF-8 encoding**
+
+3. **All Python files must**:
+   - Follow PEP 8 style guidelines
+   - Include appropriate docstrings
+   - Have clear inline comments for the fix
+
+4. **Test files must**:
+   - Use pytest framework
+   - Have descriptive test names
+   - Use parametrize for efficiency where appropriate
+   - Achieve 100% pass rate
+
+## Console Output Requirements
+
+Capture and present:
+- Complete pytest output showing all test results
+- Demo script outputs
+- Debugger introspection simulation results
+- Validation summary table
+
+# Constraints & Preferences
+
+## Code Quality
+- Maintain existing code style and patterns
+- Use clear, descriptive variable and function names
+- Add comments only where necessary to explain the fix
+- Follow Python best practices and PEP 8
+
+## Backward Compatibility
+- Do not modify public API
+- All existing browser name access patterns must continue to work
+- Do not change the behavior of valid attribute access
+- Ensure fallback mechanisms remain intact
+
+## Performance
+- The fix must have negligible performance impact
+- No additional data loading or initialization overhead
+- Attribute check should be O(1) operation
+
+## Testing
+- Use pytest as the testing framework
+- Tests must be deterministic and repeatable
+- Each test should test one specific aspect
+- Use fixtures and parametrize to reduce code duplication
+- Capture logs to verify no error messages are produced
+
+## Documentation
+- README.md: Clear, concise, user-friendly
+- SOLUTION.md: Comprehensive, technical, detailed
+- Code comments: Explanatory, linked to issue number
+- All documentation in English
+- Use Markdown formatting with proper headers, code blocks, and lists
+
+## Project Organization
+- Clean separation between source, tests, demos, and docs
+- Logical file naming conventions
+- No unnecessary files or dependencies
+- Minimal external dependencies (only pytest for testing)
+
+# Quality Gates
+
+Before considering the task complete, verify:
+
+1. **Bug Fix Verification**
+   - [ ] Original reproduction script runs without errors in normal mode
+   - [ ] Original reproduction script runs without errors in debugger mode
+   - [ ] Special attributes (`__iter__`, `__len__`, etc.) raise `AttributeError` immediately
+   - [ ] No "Error occurred during getting browser" logs for special attributes
+
+2. **Functionality Preservation**
+   - [ ] All browser names work: chrome, firefox, safari, edge, opera
+   - [ ] Shortcuts work: google, ff
+   - [ ] `ua.random` returns random user agents
+   - [ ] `getBrowser()` method works
+   - [ ] Bracket notation works: `ua['chrome']`
+   - [ ] Case insensitivity works: `ua.CHROME`
+   - [ ] Fallback behavior works for unknown browsers
+
+3. **Test Coverage**
+   - [ ] All pytest tests pass (target: 100+ tests)
+   - [ ] test_issue_339.py specifically tests the bug fix
+   - [ ] test_debugger_safe.py tests debugger introspection attributes
+   - [ ] test_basic_functionality.py ensures no regression
+   - [ ] No test failures or warnings
+
+4. **Demo Scripts**
+   - [ ] demo_normal.py executes successfully
+   - [ ] demo_debugger_test.py executes successfully
+   - [ ] Both demos produce expected output
+
+5. **Documentation**
+   - [ ] README.md is complete and accurate
+   - [ ] SOLUTION.md provides comprehensive technical details
+   - [ ] All code has appropriate comments
+   - [ ] Documentation includes debugger testing instructions
+
+6. **Manual Debugger Verification**
+   - [ ] Open demo_debugger_test.py in VS Code
+   - [ ] Set breakpoints and step through code
+   - [ ] Confirm no error messages appear in debug console
+   - [ ] Verify user agents are still returned correctly
+
+7. **Project Structure**
+   - [ ] All required directories and files present
+   - [ ] No unnecessary or temporary files
+   - [ ] Proper file organization
+   - [ ] UTF-8 encoding for all text files
+
+# Final Validation Requirements
+
+Execute the complete validation workflow and provide:
+
+1. **Test Results**: Full pytest output showing all tests passed
+2. **Demo Outputs**: Console output from both demo scripts
+3. **Validation Summary**: Table format showing all validation steps and their status
+4. **Debugger Verification**: Confirmation that manual debugger testing shows no errors
+5. **Final Statement**: Explicit confirmation that all test cases passed
+
+The validation summary must clearly state: "ALL TEST CASES PASSED" if successful, or provide detailed failure information if any issues remain.
+
+# Critical Success Criteria
+
+This task is complete ONLY when:
+- ✅ 100% of automated tests pass (target: 100+ tests)
+- ✅ Both demo scripts execute without errors
+- ✅ Manual debugger testing confirms no error messages
+- ✅ All documentation is complete and accurate
+- ✅ The fix is minimal, focused, and does not break existing functionality
+- ✅ Full validation has been executed and results are provided
+
+Execute all steps in this prompt in a single session to produce a complete, tested, documented bug fix solution for Issue #339.
