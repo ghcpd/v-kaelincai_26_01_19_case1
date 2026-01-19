@@ -1,0 +1,16 @@
+README.md
+pyproject.toml
+src/fake_useragent/__init__.py
+src/fake_useragent/errors.py
+src/fake_useragent/fake.py
+src/fake_useragent/log.py
+src/fake_useragent/settings.py
+src/fake_useragent/utils.py
+src/fake_useragent_fixed.egg-info/PKG-INFO
+src/fake_useragent_fixed.egg-info/SOURCES.txt
+src/fake_useragent_fixed.egg-info/dependency_links.txt
+src/fake_useragent_fixed.egg-info/requires.txt
+src/fake_useragent_fixed.egg-info/top_level.txt
+tests/test_basic_functionality.py
+tests/test_debugger_safe.py
+tests/test_issue_339.py
