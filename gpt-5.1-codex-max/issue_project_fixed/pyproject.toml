@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "issue-project-fixed"
+version = "0.1.0"
+description = "Debugger-safe fork of fake-useragent for issue #339"
+readme = "README.md"
+authors = [{ name = "Bug Bash", email = "dev@example.com" }]
+requires-python = ">=3.12"
+dependencies = []
+
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
