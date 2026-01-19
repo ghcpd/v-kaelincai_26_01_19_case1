@@ -152,6 +152,20 @@ class FakeUserAgent:
     # This method will returns a string
     # Usage: ua.random
     def __getattr__(self, attr):
+        # FIX for Issue #339: Debuggers (like VS Code) attempt to access special 
+        # Python attributes (e.g., __iter__, __len__, __str__, etc.) when inspecting 
+        # objects. These should raise AttributeError immediately rather than being 
+        # treated as browser names, which would trigger false error messages.
+        #
+        # Special attributes (dunder methods) starting with '__' should not be 
+        # interpreted as browser names. This prevents error logs when debugging.
+        if attr.startswith('_'):
+            # Raise AttributeError for private/special attributes
+            # This is the expected Python behavior for missing attributes
+            raise AttributeError(
+                f"'{type(self).__name__}' object has no attribute '{attr}'"
+            )
+
         if attr in self.safe_attrs:
             return super(UserAgent, self).__getattribute__(attr)
 
